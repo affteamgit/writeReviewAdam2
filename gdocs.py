@@ -187,7 +187,21 @@ def extract_h3_headers(review_text: str) -> List[str]:
             + [m.strip() for m in _QA_HEADER_PATTERN.findall(review_text)])
 
 
-def normalize_markdown(review_text: str) -> str:
+_NATIVE_HEADING = re.compile(r"^(#{2,3})\s+(.+?)\s*$")
+
+
+def heading_levels(review_text: str) -> List[int]:
+    """Per line: 2 or 3 for a "## " / "### " heading, else 0. Used by the Gamble.io
+    path, whose reviews carry real H2/H3 structure that should land in the Doc as
+    native headings (they show in the outline and paste into WordPress as headings)."""
+    out = []
+    for line in review_text.split("\n"):
+        m = _NATIVE_HEADING.match(line)
+        out.append(len(m.group(1)) if m else 0)
+    return out
+
+
+def normalize_markdown(review_text: str, native_headings: bool = False) -> str:
     """Tidy the few markdown forms that would otherwise upload as literal characters.
 
     The generator is told to emit only bold, bullets, links and "### Bonus Name"
@@ -208,6 +222,13 @@ def normalize_markdown(review_text: str) -> str:
             # style applied later, so the hash marker itself is noise.
             lines[i] = re.sub(r"^#\s+", "", line)
             break
+    if native_headings:
+        # Headings become plain lines here and get a native heading style later
+        # (_structure_requests); bold markers inside one would double up on it.
+        for i, line in enumerate(lines):
+            m = _NATIVE_HEADING.match(line)
+            if m:
+                lines[i] = m.group(2).replace("**", "")
     text = "\n".join(lines)
     text = re.sub(r"^#{2,6}\s+Q:\s*(.+)$", r"**\1**", text, flags=re.MULTILINE)
     # Any remaining deeper heading becomes bold, matching how section headers are
@@ -216,13 +237,14 @@ def normalize_markdown(review_text: str) -> str:
     return text
 
 
-def parse_markdown(review_text: str) -> Tuple[str, List[dict], List[bool]]:
+def parse_markdown(review_text: str,
+                   native_headings: bool = False) -> Tuple[str, List[dict], List[bool]]:
     """Markdown -> (plain_text, style requests, per-line bullet flags).
 
     Raises ValueError if either validation pass fails, before anything is sent to the
     API - a loud failure here beats publishing a corrupted document.
     """
-    review_text = normalize_markdown(review_text)
+    review_text = normalize_markdown(review_text, native_headings)
     original_lines = review_text.split("\n")
     bullet_flags = [line.startswith("- ") for line in original_lines]
     stripped = "\n".join(
@@ -316,7 +338,8 @@ def _line_ranges(plain_text: str) -> List[Tuple[str, int, int]]:
 
 
 def _structure_requests(
-    plain_text: str, bullet_flags: List[bool], h3_headers: Optional[List[str]] = None
+    plain_text: str, bullet_flags: List[bool], h3_headers: Optional[List[str]] = None,
+    levels: Optional[List[int]] = None,
 ) -> Tuple[List[dict], List[dict]]:
     """Title style, section-header style, bonus-heading size, and bullet-run requests.
 
@@ -343,8 +366,21 @@ def _structure_requests(
             }
         })
 
-    for line, start, end in lines[1:]:
+    for i, (line, start, end) in enumerate(lines[1:], 1):
         stripped = line.strip()
+        if levels is not None:
+            # Native-heading documents: style by the heading level recorded from the
+            # markdown, and nothing by text match (a "FAQ" heading must not also pick
+            # up the fixed 16pt section style below).
+            if i < len(levels) and levels[i] and end > start:
+                style.append({
+                    "updateParagraphStyle": {
+                        "range": {"startIndex": start, "endIndex": end},
+                        "paragraphStyle": {"namedStyleType": f"HEADING_{levels[i]}"},
+                        "fields": "namedStyleType",
+                    }
+                })
+            continue
         if stripped in SECTION_TITLES and end > start:
             style.append({
                 "updateTextStyle": {
@@ -419,15 +455,26 @@ def unique_title(drive, folder_id: str, base_title: str) -> str:
     return f"{safe} ({int(time.time())})"
 
 
-def upload_review(docs, drive, folder_id: str, title: str, review_text: str) -> Tuple[str, str]:
+def upload_review(docs, drive, folder_id: str, title: str, review_text: str,
+                  native_headings: bool = False) -> Tuple[str, str]:
     """Create a formatted Google Doc in the folder. Returns (doc_id, doc_url).
 
     Parsing and validation happen first, so a formatting problem fails before an empty
     document has been created and left lying in the folder.
     """
-    h3_headers = extract_h3_headers(review_text)
-    plain_text, style_requests, bullet_flags = parse_markdown(review_text)
-    para_requests, bullet_requests = _structure_requests(plain_text, bullet_flags, h3_headers)
+    if native_headings:
+        levels = heading_levels(review_text)
+        plain_text, style_requests, bullet_flags = parse_markdown(review_text, True)
+        if len(plain_text.split("\n")) != len(levels):
+            raise ValueError("Formatting check failed before upload: heading positions "
+                             "no longer line up with the document text.")
+        para_requests, bullet_requests = _structure_requests(
+            plain_text, bullet_flags, levels=levels)
+    else:
+        h3_headers = extract_h3_headers(review_text)
+        plain_text, style_requests, bullet_flags = parse_markdown(review_text)
+        para_requests, bullet_requests = _structure_requests(
+            plain_text, bullet_flags, h3_headers)
 
     doc_id = _execute(docs.documents().create(body={"title": title}), "create doc")["documentId"]
 

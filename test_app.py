@@ -58,6 +58,17 @@ def test_site_selector_switches_casino_list_and_resets_selection():
     )
 
 
+def test_gamble_site_shows_its_own_casinos_and_options():
+    at = _logged_in_app()
+    at.selectbox(key="site_select").select("Gamble.io").run()
+    assert not at.exception
+    options = list(at.selectbox(key="casino_select").options)
+    assert "Winbolt" in options and "BitStarz" in options
+    labels = [c.label for c in at.checkbox]
+    assert "Add internal links" in labels
+    assert any("update" in label for label in labels)
+
+
 if __name__ == "__main__":
     test_site_selector_switches_casino_list_and_resets_selection()
     print("PASS")

@@ -107,8 +107,20 @@ def to_int(value: str) -> Optional[int]:
     return int(m.group(0).replace(",", "")) if m else None
 
 
+def on_site(wp_sites: str, site: str) -> bool:
+    """Whether a "WP Sites" cell ("Gamblineers, BCK, Gamble") lists `site`.
+
+    Compared name by name, not as a substring: "Gamble" is a substring of
+    "Gamblineers", so a substring test hands Gamble every Gamblineers-only bonus.
+    """
+    return site.lower() in [s.strip().lower() for s in wp_sites.split(",")]
+
+
 class CasinoDB:
-    def __init__(self):
+    def __init__(self, site: Optional[str] = None):
+        # Which site's Live list and bonus rows this instance serves. Defaults to the
+        # configured SITE (BCK); the Gamble.io pipeline passes "Gamble".
+        self.site = site or SITE
         sheets = _sheets_client()
         self.header_rows = _fetch(sheets, "Data!A1:AV3")
         self.data_rows = [r for r in _fetch(sheets, "Data!A4:AV200") if cell(r, 0)]
@@ -118,7 +130,7 @@ class CasinoDB:
         self.status_rows = [r for r in _fetch(sheets, "StatusLog!A2:I1000") if cell(r, 1)]
 
         self.status_by_name = {
-            cell(r, 1): cell(r, STATUSLOG_SITE_COL.get(SITE, 3)) for r in self.status_rows
+            cell(r, 1): cell(r, STATUSLOG_SITE_COL.get(self.site, 3)) for r in self.status_rows
         }
         self.labels = self._build_labels()
 
@@ -211,7 +223,7 @@ def build_landscape(db: CasinoDB, focus_name: str) -> str:
             continue
         lines.append(landscape_row(db, row))
     header = (
-        f"THE FIELD - every casino currently Live on {SITE} ({len(lines)} casinos; "
+        f"THE FIELD - every casino currently Live on {db.site} ({len(lines)} casinos; "
         f"{skipped} closed/unlisted omitted).\n"
         "Use this to calibrate what is genuinely good or bad, and to choose "
         "comparisons. Only ever name a casino from this list.\n"
@@ -360,11 +372,11 @@ def build_bonuses(db: CasinoDB, name: str) -> str:
         labels[i] = f"{current} - {sub}" if (sub and current and sub != current) else (sub or main or current)
 
     rows = [r for r in db.bonus_rows
-            if cell(r, 0).lower() == name.lower() and SITE.lower() in cell(r, 1).lower()]
+            if cell(r, 0).lower() == name.lower() and on_site(cell(r, 1), db.site)]
     if not rows:
-        return f"BONUS DATA: no bonus rows on file for this casino on {SITE}."
+        return f"BONUS DATA: no bonus rows on file for this casino on {db.site}."
 
-    out = [f"BONUS DATA ({len(rows)} bonus rows on file for {SITE}):"]
+    out = [f"BONUS DATA ({len(rows)} bonus rows on file for {db.site}):"]
     for n, r in enumerate(rows, 1):
         out.append(f"\nBonus {n}:")
         for i in range(29):

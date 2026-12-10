@@ -59,7 +59,10 @@ import config
 
 SPREADSHEET_ID = config.get("SPREADSHEET_ID")
 
-MODEL = "claude-fable-5-1"
+MODEL = "claude-fable-5-2"
+# Moved from claude-fable-5-1 to 5.2 on 2026-12-10 (Goran's call, all three sites).
+# Same request shape (adaptive thinking, output_config.effort); cost_of() below was
+# moved to 5.2's rates in the same change.
 # Switched from claude-opus-5 to Fable 5.1 for review writing (2026-09-18, Goran's
 # call, made after seeing the real cost delta: Fable runs ~2x Opus per review here -
 # $10/$50 vs $5/$25 per MTok in/out, plus a pricier 1h cache write ($20 vs $10/MTok)
@@ -1401,19 +1404,17 @@ def report_cost(label: str, usage) -> None:
 
 
 def cost_of(usage) -> float:
-    """Approximate USD for one call. Fable 5.1 (MODEL as of 2026-09-18): $10/1M in,
-    $50/1M out, cache read 0.025x ($0.25 - Fable's cache-hit multiplier is 4x cheaper
-    than Opus's 0.1x). Cache write is 2x base ($20) because assemble() writes with
-    ttl="1h", not the 5-minute default (1.25x/$12.50) - rates confirmed against
-    platform.claude.com/docs pricing 2026-09-18. NOT model-aware: hardcoded to
-    whatever MODEL currently is, update both together."""
+    """Approximate USD for one call. Fable 5.2 (MODEL as of 2026-12-10): $8/1M in,
+    $40/1M out, cache read $0.20/1M. Cache write is 2x base ($16) because assemble()
+    writes with ttl="1h", not the 5-minute default (1.25x). NOT model-aware: hardcoded
+    to whatever MODEL currently is, update both together."""
     if usage is None:
         return 0.0
     inp = getattr(usage, "input_tokens", 0) or 0
     out = getattr(usage, "output_tokens", 0) or 0
     c_read = getattr(usage, "cache_read_input_tokens", 0) or 0
     c_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    return (inp * 10 + c_read * 0.25 + c_write * 20 + out * 50) / 1_000_000
+    return (inp * 8 + c_read * 0.20 + c_write * 16 + out * 40) / 1_000_000
 
 
 # ----------------------------------------------------------------------------

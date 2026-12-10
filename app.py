@@ -1,5 +1,5 @@
 """
-app.py - Review generator (Streamlit), Gamblineers/Adam and BCK/Jakob.
+app.py - Review generator (Streamlit): Gamblineers/Adam, BCK/Jakob and Gamble.io.
 
 Wires each site's single-agent generator to the pieces that make it usable by a team:
 
@@ -15,6 +15,10 @@ Deliberate choices worth knowing:
     toggles instead and has no repetition-leak metric (it uses the reflection
     mechanism, not a computed ban-list check). Branched only where they actually
     differ, not duplicated wholesale.
+  * Gamble.io (added 2026-12-10) follows BCK's shape (no past reviews in the writing
+    prompt, repetition check afterward) with two differences: the writer places its own
+    internal links, validated against the live gamble.io sitemap before upload, and the
+    Doc gets native H2/H3 headings.
   * The rolling anti-repetition window is read from each site's own Drive folder, not
     local disk. A hosted container's filesystem is ephemeral, so local history would
     vanish on every redeploy and repetition would quietly return with no error to
@@ -42,6 +46,7 @@ import history as history_mod
 import linking
 import repetition_check
 import writeReviewAgent as adam_agent
+import writeReviewGambleAgent as gamble_agent
 import writeReviewJacobAgent as jacob_agent
 
 st.set_page_config(page_title="Review Generator", layout="centered")
@@ -49,7 +54,11 @@ st.set_page_config(page_title="Review Generator", layout="centered")
 SITES = {
     "Gamblineers (Adam)": "gamblineers",
     "BCK (Jakob)": "bck",
+    "Gamble.io": "gamble",
 }
+
+# The modules whose CasinoDB serves each site's Live list and bonus rows.
+AGENTS = {"gamblineers": adam_agent, "bck": jacob_agent, "gamble": gamble_agent}
 
 
 # ---------------------------------------------------------------------------
@@ -103,17 +112,13 @@ def get_casino_names(site_key: str) -> list:
     casino sets from the same shared spreadsheet, and caching them under one key would
     let one site's list leak into the other's picker after a site switch.
     """
-    if site_key == "gamblineers":
-        return adam_agent.CasinoDB().live_casino_names()
-    return jacob_agent.CasinoDB().live_casino_names()
+    return AGENTS[site_key].CasinoDB().live_casino_names()
 
 
 def load_db(site_key: str):
     """Fresh per generation, deliberately uncached: the review must reflect the sheet as
     it is now, not as it was when someone else's session warmed a cache."""
-    if site_key == "gamblineers":
-        return adam_agent.CasinoDB()
-    return jacob_agent.CasinoDB()
+    return AGENTS[site_key].CasinoDB()
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +153,14 @@ def main() -> None:
         )
         folder_id = config.get("FOLDER_ID")
         folder_secret_name = "FOLDER_ID"
+    elif site_key == "gamble":
+        st.caption(
+            f"{gamble_agent.MODEL}, single pass. Facts come from the Casino Data sheet. "
+            "A casino Gamble.io has covered for a year or more is written as an update "
+            "against its live review; newer casinos are written fresh."
+        )
+        folder_id = config.get("FOLDER_ID_GAMBLE")
+        folder_secret_name = "FOLDER_ID_GAMBLE"
     else:
         st.caption(
             "Single pass. Facts come from the Casino Data sheet; the last reviews in "
@@ -198,6 +211,24 @@ def main() -> None:
                                          "Adds cost and time; off by default.")
             do_link = st.checkbox("Add internal links to other casino reviews", value=True)
             do_repetition_check = False
+        elif site_key == "gamble":
+            window = 0
+            do_revise = False
+            do_link = st.checkbox(
+                "Add internal links", value=True,
+                help="The writer links topic pages and other casino reviews from a list "
+                     "of pages live on gamble.io right now. Any link not on that list is "
+                     "removed before upload.")
+            do_repetition_check = st.checkbox(
+                "Repetition check after writing", value=True,
+                help="Compares the finished review with the last 20 reviews of OTHER "
+                     "casinos in the folder, then rewrites only the sentences that reuse "
+                     "their wording. Adds roughly a minute and a few tens of cents.")
+            compare_previous = st.checkbox(
+                "Write as an update when Gamble.io already covers the casino", value=True,
+                help="Reads the casino's live gamble.io review. If it was first published "
+                     "a year or more ago, the new review says what changed since. Untick "
+                     "to force a fresh review.")
         else:
             # BCK: no past reviews in the writing prompt - measured 2026-10-06, the writer
             # copied their sentences instead of avoiding them. The repetition check below
@@ -260,7 +291,19 @@ def main() -> None:
         else:
             status.write("Window: empty (first review in this folder, or none readable).")
 
-        if site_key == "gamblineers":
+        if site_key == "gamble":
+            status.write("Reading gamble.io (previous review, live pages to link)...")
+            status.write("Writing with %s (effort=%s)..." % (gamble_agent.MODEL, effort))
+            result = gamble_agent.generate_review(
+                db, casino,
+                keyword=keyword,
+                effort=effort,
+                compare_previous=compare_previous,
+                add_links=do_link,
+                progress=on_progress,
+            )
+            status.write(f"Mode: {result['mode']}")
+        elif site_key == "gamblineers":
             status.write("Writing with %s (effort=%s)..." % (adam_agent.MODEL, effort))
             result = adam_agent.generate_review(
                 db, casino,
@@ -287,16 +330,17 @@ def main() -> None:
             # replaces, so sharing its wording isn't repetition a reader sees.
             corpus = history_mod.load_window(drive, folder_id, casino, n=20)
             try:
+                agent = AGENTS[site_key]
                 repetition = repetition_check.check_and_fix(
                     result["review"], corpus,
-                    casino_names=[jacob_agent.cell(r, 0) for r in db.data_rows],
-                    model=jacob_agent.MODEL,
-                    voice=jacob_agent.VOICE + "\n\n" + (jacob_agent.load_voice_samples() or ""),
+                    casino_names=[agent.cell(r, 0) for r in db.data_rows],
+                    model=agent.MODEL,
+                    voice=agent.VOICE + "\n\n" + (agent.load_voice_samples() or ""),
                     progress=on_progress,
-                    drain=jacob_agent._drain_with_progress,
+                    drain=agent._drain_with_progress,
                 )
                 result["review"] = repetition["review"]
-                result["cost"] += jacob_agent.cost_of(repetition["usage"])
+                result["cost"] += agent.cost_of(repetition["usage"])
             except Exception as e:  # noqa: BLE001
                 # Fail open: the written review is already paid for and fine to publish.
                 status.write(f"Repetition check failed, keeping the review as written: "
@@ -308,7 +352,15 @@ def main() -> None:
                            if not ln.strip().startswith("DATA FLAG:")).rstrip() + "\n"
 
         links_added = 0
-        if do_link:
+        link_report = None
+        if site_key == "gamble":
+            # Runs after the repetition rewrite on purpose, so a link that pass
+            # introduced or altered is checked too. With linking off the allowed list
+            # is empty and any stray link is unwrapped to plain text.
+            status.write("Checking every link against the live gamble.io pages...")
+            review, link_report = gamble_agent.finalize_links(review, result["allowed_links"])
+            links_added = len(link_report["kept"])
+        elif do_link:
             status.write("Adding verified internal links...")
             review, links_added = linking.link_casino_mentions(review, result["casino"])
 
@@ -317,7 +369,8 @@ def main() -> None:
             status.write("Creating the Google Doc...")
             base = f"{result['casino']} Review"
             title = gdocs.unique_title(drive, folder_id, base)
-            _, doc_url = gdocs.upload_review(docs, drive, folder_id, title, review)
+            _, doc_url = gdocs.upload_review(docs, drive, folder_id, title, review,
+                                             native_headings=(site_key == "gamble"))
             status.write(f"Uploaded as **{title}**")
 
         status.update(label=f"{result['casino']} done", state="complete", expanded=False)
@@ -362,6 +415,23 @@ def main() -> None:
         elif result.get("banned_move_count"):
             st.caption(f"Repetition check: {result['banned_move_count']} moves banned from "
                       f"the window ({', '.join(result['history_titles'])}), none reappeared.")
+    elif site_key == "gamble":
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Characters", f"{len(review):,}")
+        c2.metric("Words", f"{len(review.split()):,}")
+        c3.metric("Internal links", links_added)
+        st.caption(f"Mode: {result['mode']}")
+        if not result.get("keyword_present", True):
+            st.warning(f"The SEO phrase \"{result['keyword']}\" does not appear verbatim "
+                       "in the review.")
+        if link_report and link_report["kept"]:
+            with st.expander(f"Internal links ({links_added})"):
+                for anchor, url in link_report["kept"]:
+                    st.markdown(f"- {anchor} → {url}".replace("$", "\\$"))
+        if link_report and link_report["removed"]:
+            with st.expander(f"Links removed ({len(link_report['removed'])})", expanded=True):
+                for anchor, url, why in link_report["removed"]:
+                    st.markdown(f"- {anchor} → {url} ({why})".replace("$", "\\$"))
     else:
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Characters", f"{len(review):,}")

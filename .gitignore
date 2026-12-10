@@ -4,3 +4,4 @@ reviews_agent/
 prompt_*.txt
 __pycache__/
 .venv/
+reviews_gamble/

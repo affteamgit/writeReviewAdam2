@@ -45,7 +45,10 @@ import config
 import casino_data as cd
 from casino_data import cell, count_list, to_int, CasinoDB, COL
 
-MODEL = "claude-fable-5-1"
+MODEL = "claude-fable-5-2"
+# Moved from claude-fable-5-1 to 5.2 on 2026-12-10 (Goran's call, all three sites).
+# Same request shape (adaptive thinking, output_config.effort); cost_of() below was
+# moved to 5.2's rates in the same change.
 # Switched from claude-opus-5 to Fable 5.1 for review writing (2026-09-18, Goran's
 # call, made after seeing the real cost delta: Fable runs ~2x Opus per review here -
 # $10/$50 vs $5/$25 per MTok in/out, plus a pricier 1h cache write ($20 vs $10/MTok)
@@ -847,8 +850,14 @@ WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_use
 
 
 def generate(system_blocks: list, user_text: str, effort: str, max_tokens: int,
-            progress=None) -> Tuple[str, object]:
+            progress=None, tools: Optional[list] = None) -> Tuple[str, object]:
+    """tools: None = the BCK default (web search for the legit/ownership slots);
+    [] = no tools at all (the Gamble.io pipeline writes from the dossier only)."""
     import anthropic
+
+    tool_kwargs = {"tools": [WEB_SEARCH_TOOL] if tools is None else tools}
+    if not tool_kwargs["tools"]:
+        tool_kwargs = {}
 
     client = anthropic.Anthropic(api_key=config.anthropic_api_key(),
                                  timeout=1800.0, max_retries=1)
@@ -862,8 +871,8 @@ def generate(system_blocks: list, user_text: str, effort: str, max_tokens: int,
                 system=system_blocks,
                 thinking={"type": "adaptive"},
                 output_config={"effort": effort},
-                tools=[WEB_SEARCH_TOOL],
                 messages=messages,
+                **tool_kwargs,
             ) as stream:
                 message = _drain_with_progress(stream, "write", progress)
             usages.append(message.usage)
@@ -904,13 +913,11 @@ def generate(system_blocks: list, user_text: str, effort: str, max_tokens: int,
 
 
 def cost_of(usage) -> float:
-    """Fable 5.1 (MODEL as of 2026-09-18): $10/1M in, $50/1M out, cache read 0.025x
-    ($0.25 - Fable's cache-hit multiplier is 4x cheaper than Opus's 0.1x). Cache write
-    is 2x base ($20) because assemble() writes with ttl="1h", not the 5-minute default
-    (1.25x/$12.50) - rates confirmed against platform.claude.com/docs pricing
-    2026-09-18. NOT model-aware: hardcoded to whatever MODEL currently is, update both
-    together. Web search (added 2026-09-18 for the legit/ownership slots) is $10 per
-    1,000 searches on top of token costs - trivial at max_uses=4, but real."""
+    """Approximate USD for one call. Fable 5.2 (MODEL as of 2026-12-10): $8/1M in,
+    $40/1M out, cache read $0.20/1M. Cache write is 2x base ($16) because assemble()
+    writes with ttl="1h", not the 5-minute default (1.25x). NOT model-aware: hardcoded
+    to whatever MODEL currently is, update both together. Web search (the
+    legit/ownership slots) is $10 per 1,000 searches on top of token costs."""
     if usage is None:
         return 0.0
     inp = getattr(usage, "input_tokens", 0) or 0
@@ -918,7 +925,7 @@ def cost_of(usage) -> float:
     c_read = getattr(usage, "cache_read_input_tokens", 0) or 0
     c_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
     searches = getattr(usage, "web_search_requests", 0) or 0
-    return (inp * 10 + c_read * 0.25 + c_write * 20 + out * 50) / 1_000_000 + searches * 0.01
+    return (inp * 8 + c_read * 0.20 + c_write * 16 + out * 40) / 1_000_000 + searches * 0.01
 
 
 # ----------------------------------------------------------------------------

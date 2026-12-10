@@ -100,3 +100,31 @@ prompt edit.
 `VOICE`, `CRITERIA`, `examples.txt` and `examples_reviews.txt` all sit in the cached
 prompt prefix. Editing any of them invalidates the cache, so a batch's first review pays
 full price again. Edit between batches, not during one.
+
+## Gamble.io (third site)
+
+Pick "Gamble.io" in the Website selector. `writeReviewGambleAgent.py` writes the
+review; `gamble_site.py` reads everything it needs from the public gamble.io site.
+
+- **Data**: the same Casino Data sheet, read as site `Gamble` (its own Live list and
+  the bonus rows whose "WP Sites" cell lists Gamble, exclusives included).
+- **Structure and voice**: Gamble's fixed section order with real H2/H3 headings, in
+  the editorial "we". `examples_gamble.txt` holds eight reviews as published on
+  gamble.io and is the voice reference.
+- **Update or fresh**: if gamble.io has had a review of the casino for 12 months or
+  more, the new one is written as an update against it ("since our last update").
+  Otherwise it is written fresh. The Options panel can force fresh.
+- **Top box**: the summary, headline bullets and Pros/Cons above each live review are
+  shown to the writer so the review does not repeat them word for word.
+- **Internal links**: the writer links topic pages and other casino reviews, choosing
+  from the pages in the live sitemaps. Before upload every link is checked against
+  that list; anything else is unwrapped to plain text. A new topic page needs one
+  line in `TOPIC_PAGES` in `gamble_site.py` to become linkable.
+- **Not included**: player-feedback scraping, star ratings (not in the data), tables
+  (the Docs uploader has no table support; limits go in bullets).
+- **Folder**: `FOLDER_ID_GAMBLE` defaults to the Gamble reviews folder in `config.py`.
+  The service account needs Editor access to that folder.
+
+CLI: `.venv/bin/python writeReviewGambleAgent.py "Stake" --keyword "Stake Casino Review"`
+(`--dry-run` prints the prompt, `--fresh` ignores the previous review). Output goes to
+`reviews_gamble/`.

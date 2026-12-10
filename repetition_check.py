@@ -151,7 +151,7 @@ For each flagged sentence, write a replacement that:
   plain, so a rewrite that reaches for a fancier word or a longer clause to sound
   different is worse than one that finds a simpler angle
 - reads naturally with the sentences around it
-- keeps any **bold** or [Name](placeholder) markup
+- keeps any **bold** and any [text](link) markup, with the link target unchanged
 - shares no wording with the earlier sentences listed for it
 
 Return one rewrite per flagged sentence, by its number."""

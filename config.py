@@ -37,6 +37,9 @@ DEFAULTS = {
     "CALCULATION_SPREADSHEET_ID": "1av0ZgZQGPWErmlzFmCIyZg1ApkzOQPht2AUoB_MGvLg",
     "AFF_SITES_SPREADSHEET_ID": "1s7FcUQN57SnQ3Ihq2iewoPf5TpivX4PYmCo8zQCIocc",
     "AFF_SITES_TAB": "BCK",
+    # Gamble.io's review folder in the shared Drive. A folder ID is not a credential,
+    # so it lives here and the deployed app needs no new secret for the third site.
+    "FOLDER_ID_GAMBLE": "1Y2djvh2-6IaPVzQhhoB-L08AxQAjl6Kx",
 }
 
 SCOPES = [
