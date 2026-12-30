@@ -360,6 +360,14 @@ def build_dossier(db: CasinoDB, row: List[str]) -> str:
     return "\n".join(out)
 
 
+# Bonuses columns the sheet derives from the raw ones: the pre-composed description
+# (with its "rating criteria" verdicts) and the "Missing info?" check. They do not
+# recalculate when a row is written through the API, so they can contradict the raw
+# columns of the same row (2026-12-30: 1xbit, Velobet and Hitme.bet reviews picked up
+# stale figures this way). The dossier is built from the raw columns only.
+DERIVED_BONUS_COLS = {25, 26}
+
+
 def build_bonuses(db: CasinoDB, name: str) -> str:
     labels = {}
     tier1 = db.bonus_header[0] if db.bonus_header else []
@@ -381,14 +389,14 @@ def build_bonuses(db: CasinoDB, name: str) -> str:
         out.append(f"\nBonus {n}:")
         for i in range(29):
             value = cell(r, i)
-            if value and i != 0:
+            if value and i != 0 and i not in DERIVED_BONUS_COLS:
                 out.append(f"  - {labels.get(i) or f'col{i}'}: {value}")
-    out.append(
-        "\nNOTE: one of these columns is a pre-composed description that already "
-        "contains someone else's editorial verdicts ('rating criteria: ...'). "
-        "Treat those as raw input, not as your opinion - form your own judgment "
-        "from the numbers and the criteria table, and write it in your own words."
-    )
+        if cell(r, 15) and cell(r, 16):
+            out.append(
+                "  - NOTE: wagering applies to the deposit AND the bonus, which is "
+                "materially heavier than the same multiple on the bonus alone - do not "
+                "grade it as if it were bonus-only."
+            )
     return "\n".join(out)
 
 
